@@ -30,6 +30,11 @@ jobs:
       - name: Run JUnit tests and package the desktop application
         run: mvn --batch-mode --no-transfer-progress clean verify
 
+      - name: Install xwininfo for the window check
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends x11-utils
+
       - name: Check that the executable JAR opens the inventory window
         run: |
           xvfb-run -a bash -e <<'SH'
