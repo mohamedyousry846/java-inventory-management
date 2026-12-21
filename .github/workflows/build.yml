@@ -1,0 +1,58 @@
+name: Java build and tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify on Java ${{ matrix.java }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        java: [17, 21]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+
+      - name: Run JUnit tests and package the desktop application
+        run: mvn --batch-mode --no-transfer-progress clean verify
+
+      - name: Check that the executable JAR opens the inventory window
+        run: |
+          xvfb-run -a bash -e <<'SH'
+          cd "$RUNNER_TEMP"
+          java -jar "$GITHUB_WORKSPACE/target/java-inventory-management-1.0.0.jar" &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            kill -0 "$app_pid"
+            if test -s data/inventory.mv.db && xwininfo -root -tree | grep -q '"Product inventory"'; then
+              echo "Inventory window opened and H2 created the database."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "The application did not open its main window in 30 seconds."
+          exit 1
+          SH
+
+      - name: Save the tested JAR
+        if: matrix.java == 17
+        uses: actions/upload-artifact@v6
+        with:
+          name: inventory-desktop
+          path: target/java-inventory-management-1.0.0.jar
+          if-no-files-found: error
