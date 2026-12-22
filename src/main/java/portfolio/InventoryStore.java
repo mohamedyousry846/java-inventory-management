@@ -23,7 +23,11 @@ public final class InventoryStore implements AutoCloseable {
                     )
                     """);
         } catch (SQLException failure) {
-            connection.close();
+            try {
+                connection.close();
+            } catch (SQLException closeFailure) {
+                failure.addSuppressed(closeFailure);
+            }
             throw failure;
         }
     }
@@ -42,38 +46,54 @@ public final class InventoryStore implements AutoCloseable {
     }
 
     public void add(Product product) throws SQLException {
+        if (product.id() != 0) {
+            throw new IllegalArgumentException("New products must use an unassigned ID.");
+        }
         String sql = "INSERT INTO products (name, quantity, price) VALUES (?, ?, ?)";
         try (var insert = connection.prepareStatement(sql)) {
-            bindFields(insert, product);
+            bindFields(insert, 1, product);
             insert.executeUpdate();
         }
     }
 
-    public void update(Product product) throws SQLException {
-        String sql = "UPDATE products SET name = ?, quantity = ?, price = ? WHERE id = ?";
+    // Check the previous values and modify the row in a single database statement.
+    // This works with existing database files without adding a version column.
+    private static final String ORIGINAL =
+            " WHERE id = ? AND name = ? AND quantity = ? AND price = ?";
+
+    public void update(Product original, Product replacement) throws SQLException {
+        if (original.id() != replacement.id()) {
+            throw new IllegalArgumentException("Cannot change a product ID.");
+        }
+        String sql = "UPDATE products SET name = ?, quantity = ?, price = ?" + ORIGINAL;
         try (var update = connection.prepareStatement(sql)) {
-            bindFields(update, product);
-            update.setLong(4, product.id());
-            applyToExistingProduct(update);
+            bindFields(update, 1, replacement);
+            applyToExistingProduct(update, 4, original);
         }
     }
 
-    public void delete(long id) throws SQLException {
-        try (var delete = connection.prepareStatement("DELETE FROM products WHERE id = ?")) {
-            delete.setLong(1, id);
-            applyToExistingProduct(delete);
+    public void delete(Product original) throws SQLException {
+        try (var delete = connection.prepareStatement("DELETE FROM products" + ORIGINAL)) {
+            applyToExistingProduct(delete, 1, original);
         }
     }
 
-    private static void bindFields(PreparedStatement statement, Product product) throws SQLException {
-        statement.setString(1, product.name());
-        statement.setInt(2, product.quantity());
-        statement.setBigDecimal(3, product.price());
+    private static void bindFields(PreparedStatement statement, int first, Product product)
+            throws SQLException {
+        statement.setString(first, product.name());
+        statement.setInt(first + 1, product.quantity());
+        statement.setBigDecimal(first + 2, product.price());
     }
 
-    private static void applyToExistingProduct(PreparedStatement statement) throws SQLException {
-        if (statement.executeUpdate() == 0) {
-            throw new SQLException("This product has been removed. Refresh the list.");
+    private static void applyToExistingProduct(PreparedStatement statement, int first, Product original)
+            throws SQLException {
+        if (original.id() <= 0) {
+            throw new IllegalArgumentException("Select a saved product first.");
+        }
+        statement.setLong(first, original.id());
+        bindFields(statement, first + 1, original);
+        if (statement.executeUpdate() != 1) {
+            throw new StaleProductException();
         }
     }
 

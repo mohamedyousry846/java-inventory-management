@@ -4,6 +4,9 @@ import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableRowSorter;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -20,9 +23,13 @@ final class InventoryPanel extends JPanel {
     private final InventoryStore store;
     private final Predicate<Product> confirmDelete;
     private final ProductTableModel rows = new ProductTableModel();
+    private final TableRowSorter<ProductTableModel> sorter = new TableRowSorter<>(rows);
+    final JTextField search = new JTextField();
+    final JCheckBox emptyOnly = new JCheckBox("Out of stock");
+    final JLabel shown = new JLabel();
     private final JLabel summary = new JLabel();
     private final JLabel formTitle = new JLabel();
-    private final JLabel status = new JLabel(" ");
+    final JLabel status = new JLabel(" ");
 
     final JTable table = new JTable(rows);
     final JTextField name = new JTextField();
@@ -41,7 +48,11 @@ final class InventoryPanel extends JPanel {
         setBorder(new EmptyBorder(24, 26, 18, 26));
         setPreferredSize(new Dimension(980, 550));
         add(header(), BorderLayout.NORTH);
-        add(productTable(), BorderLayout.CENTER);
+        JPanel catalog = new JPanel(new BorderLayout(0, 10));
+        catalog.setOpaque(false);
+        catalog.add(filters(), BorderLayout.NORTH);
+        catalog.add(productTable(), BorderLayout.CENTER);
+        add(catalog, BorderLayout.CENTER);
         add(editor(), BorderLayout.EAST);
         add(status, BorderLayout.SOUTH);
 
@@ -70,9 +81,53 @@ final class InventoryPanel extends JPanel {
         return header;
     }
 
+    private JPanel filters() {
+        var filters = new JPanel(new BorderLayout(10, 0));
+        filters.setOpaque(false);
+        var label = new JLabel("Find product");
+        label.setLabelFor(search);
+        label.setForeground(INK);
+        search.putClientProperty("JTextField.placeholderText", "Name or ID");
+        search.putClientProperty("JTextField.showClearButton", true);
+        search.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent event) { filterRows(); }
+            @Override public void removeUpdate(DocumentEvent event) { filterRows(); }
+            @Override public void changedUpdate(DocumentEvent event) { filterRows(); }
+        });
+        emptyOnly.setOpaque(false);
+        emptyOnly.addActionListener(event -> filterRows());
+        shown.setForeground(MUTED);
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        controls.setOpaque(false);
+        controls.add(emptyOnly);
+        controls.add(shown);
+        filters.add(label, BorderLayout.WEST);
+        filters.add(search, BorderLayout.CENTER);
+        filters.add(controls, BorderLayout.EAST);
+        return filters;
+    }
+
+    private void filterRows() {
+        String term = search.getText().strip().toLowerCase(Locale.ROOT);
+        boolean empty = emptyOnly.isSelected();
+        sorter.setRowFilter(new RowFilter<>() {
+            @Override public boolean include(Entry<? extends ProductTableModel, ? extends Integer> row) {
+                Product product = rows.productAt(row.getIdentifier());
+                return (!empty || product.quantity() == 0)
+                        && (term.isEmpty() || Long.toString(product.id()).equals(term)
+                            || product.name().toLowerCase(Locale.ROOT).contains(term));
+            }
+        });
+        updateCount();
+    }
+
+    private void updateCount() {
+        shown.setText(table.getRowCount() + " of " + rows.getRowCount());
+    }
+
     private JScrollPane productTable() {
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setAutoCreateRowSorter(true);
+        table.setRowSorter(sorter);
         table.setRowHeight(44);
         table.setFillsViewportHeight(true);
         table.setSelectionBackground(new Color(0xD6F1EA));
@@ -100,7 +155,9 @@ final class InventoryPanel extends JPanel {
         };
         currency.setHorizontalAlignment(SwingConstants.CENTER);
         table.setDefaultRenderer(BigDecimal.class, currency);
-        return new JScrollPane(table);
+        JScrollPane scroll = new JScrollPane(table);
+        scroll.setColumnHeaderView(table.getTableHeader());
+        return scroll;
     }
 
     private JPanel editor() {
@@ -156,9 +213,10 @@ final class InventoryPanel extends JPanel {
         List<Product> products = store.list();
         table.clearSelection();
         rows.setProducts(products);
+        updateCount();
         long units = products.stream().mapToLong(Product::quantity).sum();
         BigDecimal value = products.stream().map(Product::stockValue).reduce(BigDecimal.ZERO, BigDecimal::add);
-        summary.setText(products.size() + (products.size() == 1 ? " product" : " products")
+        summary.setText("All stock    ·    " + products.size() + (products.size() == 1 ? " product" : " products")
                 + "    ·    " + units + (units == 1 ? " unit" : " units")
                 + "    ·    " + money(value) + " in stock");
         showSelection();
@@ -191,25 +249,18 @@ final class InventoryPanel extends JPanel {
     private void saveProduct() {
         Product selected = selectedProduct();
         try {
-            int quantity = Integer.parseInt(stock.getText().strip());
-            String amount = price.getText().strip().replace(',', '.');
-            if (!amount.matches("[0-9]+([.][0-9]{1,2})?")) {
-                throw new IllegalArgumentException("Enter a nonnegative price, for example 2.50.");
-            }
-            Product product = new Product(selected == null ? 0 : selected.id(),
-                    name.getText(), quantity, new BigDecimal(amount));
+            Product product = ProductInput.parse(selected == null ? 0 : selected.id(),
+                    name.getText(), stock.getText(), price.getText());
             if (selected == null) {
                 store.add(product);
             } else {
-                store.update(product);
+                store.update(selected, product);
             }
             refreshList(selected == null ? "Product added." : "Changes saved.");
-        } catch (NumberFormatException invalidQuantity) {
-            message("Enter a whole number for stock, from 0 to 2147483647.", ERROR);
         } catch (IllegalArgumentException invalidProduct) {
             message(invalidProduct.getMessage(), ERROR);
         } catch (SQLException failure) {
-            message("Could not save product. " + failure.getMessage(), ERROR);
+            reportFailure("save", failure);
         }
     }
 
@@ -219,10 +270,18 @@ final class InventoryPanel extends JPanel {
             return;
         }
         try {
-            store.delete(selected.id());
+            store.delete(selected);
             refreshList("Product deleted.");
         } catch (SQLException failure) {
-            message("Could not delete product. " + failure.getMessage(), ERROR);
+            reportFailure("delete", failure);
+        }
+    }
+
+    private void reportFailure(String operation, SQLException failure) {
+        if (failure instanceof StaleProductException) {
+            message(failure.getMessage(), ERROR);
+        } else {
+            message("Could not " + operation + " product. Check the database and refresh.", ERROR);
         }
     }
 

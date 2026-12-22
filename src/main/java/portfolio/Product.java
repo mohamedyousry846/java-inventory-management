@@ -6,10 +6,16 @@ public record Product(long id, String name, int quantity, BigDecimal price) {
     private static final BigDecimal MAX_PRICE = new BigDecimal("9999999999.99");
 
     public Product {
+        if (id < 0) {
+            throw new IllegalArgumentException("The product ID cannot be negative.");
+        }
         if (name == null || name.isBlank() || name.strip().length() > 120) {
             throw new IllegalArgumentException("Enter a product name of 1 to 120 characters.");
         }
         name = name.strip();
+        if (name.codePoints().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Use a single line for the product name.");
+        }
         if (quantity < 0) {
             throw new IllegalArgumentException("Stock must be zero or more.");
         }
