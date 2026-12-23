@@ -31,13 +31,13 @@ class InventoryStoreTest {
             assertEquals("Notebook", notebook.name());
             assertEquals(new BigDecimal("30.00"), notebook.stockValue());
             updated = new Product(notebook.id(), notebook.name(), 8, notebook.price());
-            store.update(updated);
+            store.update(notebook, updated);
         }
 
         try (var store = open()) {
             assertEquals(List.of(updated), store.list());
             assertEquals(new BigDecimal("20.00"), store.list().get(0).stockValue());
-            store.delete(updated.id());
+            store.delete(updated);
         }
         try (var store = open()) {
             assertTrue(store.list().isEmpty());
@@ -52,7 +52,7 @@ class InventoryStoreTest {
             store.add(item);
             var pair = store.list();
             assertNotEquals(pair.get(0).id(), pair.get(1).id());
-            store.delete(pair.get(0).id());
+            store.delete(pair.get(0));
             assertEquals(List.of(pair.get(1)), store.list());
             assertEquals("Artist's pencil", pair.get(1).name());
         }
@@ -62,8 +62,8 @@ class InventoryStoreTest {
     void editsToMissingProductsAreReported() throws SQLException {
         try (var store = open()) {
             var missing = new Product(42, "Pen", 1, BigDecimal.ONE);
-            assertThrows(SQLException.class, () -> store.update(missing));
-            assertThrows(SQLException.class, () -> store.delete(missing.id()));
+            assertThrows(SQLException.class, () -> store.update(missing, missing));
+            assertThrows(SQLException.class, () -> store.delete(missing));
             assertTrue(store.list().isEmpty());
         }
     }
