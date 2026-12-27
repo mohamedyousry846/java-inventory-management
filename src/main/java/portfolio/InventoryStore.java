@@ -56,8 +56,8 @@ public final class InventoryStore implements AutoCloseable {
         }
     }
 
-    // Check the previous values and modify the row in a single database statement.
-    // This works with existing database files without adding a version column.
+    // Match the original values in the write itself so a stale edit cannot replace different values.
+    // A change followed by a reversal still matches because the row has no version counter.
     private static final String ORIGINAL =
             " WHERE id = ? AND name = ? AND quantity = ? AND price = ?";
 
