@@ -1,6 +1,6 @@
 # Java Inventory Management
 
-A small desktop stock register for finding products, updating quantities and checking the value of stock on hand. Products with identical names have distinct IDs. The editor checks whether a saved row changed before applying an edit or deletion.
+In this Java Swing inventory app, two products can have the same name. Sorting or filtering can also move a product to a different row. The editor uses the product ID to find it and checks the original values before saving a change to H2.
 
 ![Inventory editor with eight sample products and a notebook selected](inventory.png)
 
@@ -28,6 +28,8 @@ To run without Maven, sign in to GitHub and download the **inventory-desktop** a
 
 ![A USB search filtered to two products with zero units](inventory-filter.png)
 
+The filter hides the restocked cable because its quantity is now positive. The header includes its €29.70 even when the row is hidden.
+
 ## How an edit works
 
 ```mermaid
@@ -44,12 +46,12 @@ flowchart TD
 
 - [InventoryPanel](src/main/java/portfolio/InventoryPanel.java) converts visible row positions to model positions. Search matches a case-insensitive name fragment or an exact ID.
 - [ProductInput](src/main/java/portfolio/ProductInput.java) parses a whole-number quantity and a decimal price with a comma or point. [Product](src/main/java/portfolio/Product.java) enforces bounds and uses `BigDecimal` for amounts.
-- [InventoryStore](src/main/java/portfolio/InventoryStore.java) uses prepared statements. An update or delete checks the row ID and all originally displayed values in one statement. When another edit has changed them, refresh and review the current row before reapplying your change.
+- [InventoryStore](src/main/java/portfolio/InventoryStore.java) uses prepared statements. An update or delete checks the row ID and all originally displayed values in one statement. If the stored values differ, refresh and review the current row before reapplying your change.
 - [InventoryApp](src/main/java/portfolio/InventoryApp.java) configures FlatLaf, starts Swing on its event thread and closes the JDBC session on exit.
 
 ## Verification
 
-Run `mvn test` for the [JUnit suite](src/test/java/portfolio). All 11 tests passed on Java 17 and 21 in this review. They cover persistence across restarts, duplicate names, invalid input, exact arithmetic, stale writes from two connections, sorting, filtering and delete confirmation. The [workflow](.github/workflows/build.yml) also checks desktop startup on Java 17 and 21.
+Run `mvn test` for the [11 JUnit tests](src/test/java/portfolio). They cover persistence across restarts, duplicate names, invalid input, exact arithmetic, stale writes from two connections, sorting, filtering and delete confirmation. The [workflow](.github/workflows/build.yml) also checks desktop startup on Java 17 and 21.
 
 The screenshots use the real Swing panel and an in-memory sample database. To regenerate them on Linux or macOS after `mvn clean verify`, run the command below from the repository root. On Windows replace the classpath colon with a semicolon.
 
@@ -61,4 +63,6 @@ java -Djava.awt.headless=true -cp target/test-classes:target/java-inventory-mana
 
 I helped connect the interface to the database and test the original 2024 university team project. This is a portfolio reconstruction. The current Swing, FlatLaf and H2 implementation, filter controls, conflict checks and automated tests belong to this edition.
 
-The database is local, with no user authentication or encryption configured. Use sample data on a trusted device. The table loads all rows and runs short queries on the UI thread. A larger inventory would need background reads, paging and a movement history. Comparing current values cannot detect a change that was later reversed.
+The database is local, with no user authentication or encryption configured. Use sample data on a trusted device. The table loads all rows and runs short queries on the UI thread. A larger inventory would need background reads, paging and a movement history.
+
+The conflict check compares values. If a second connection changes a quantity from 3 to 5 and back to 3 before the first saves, the original values match again. Detecting that sequence would require a change history or a version counter.
